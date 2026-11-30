@@ -6,7 +6,7 @@ import type { SimplePool } from "nostr-tools/pool";
 import { useNostrNotes } from "../useNostrNotes";
 import type { EventCache } from "../useEventCache";
 import type { NostrProfile } from "../../lib/types";
-import { MAX_NOTES } from "../../lib/constants";
+import { MAX_FEED_SOURCE_EVENTS } from "../../lib/constants";
 
 interface Subscription {
   onevent(event: Event): void;
@@ -50,35 +50,35 @@ function setup() {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe("useNostrNotes subscription lifecycle", () => {
-  it("deduplicates initial notes, respects published slots and bounds the displayed batch", async () => {
-    expect(MAX_NOTES).toBe(100);
+  it("deduplicates initial notes, respects published slots and bounds the source buffer", async () => {
+    expect(MAX_FEED_SOURCE_EVENTS).toBeGreaterThan(100);
     const h = setup();
     h.slots.current.set("0", "published-slot");
     const sub = h.subscriptions[0]!;
     act(() => {
       sub.onevent(note("0"));
-      for (let i = 0; i <= MAX_NOTES; i++) sub.onevent(note(String(i)));
+      for (let i = 0; i <= MAX_FEED_SOURCE_EVENTS; i++) sub.onevent(note(String(i)));
     });
     expect(h.result.current.notes).toEqual([]);
     await act(async () => { await sub.oneose(); });
-    expect(h.result.current.notes).toHaveLength(MAX_NOTES);
-    expect(new Set(h.result.current.notes.map(n => n.eventId)).size).toBe(MAX_NOTES);
+    expect(h.result.current.notes).toHaveLength(MAX_FEED_SOURCE_EVENTS);
+    expect(new Set(h.result.current.notes.map(n => n.eventId)).size).toBe(MAX_FEED_SOURCE_EVENTS);
     expect(h.result.current.notes.find(n => n.eventId === "0")?.slotId).toBe("published-slot");
     expect(h.result.current.notesRef.current).toBe(h.result.current.notes);
     expect(h.onReady).toHaveBeenLastCalledWith(h.result.current.notes.map(n => n.eventId));
     expect(h.setStatus).toHaveBeenLastCalledWith("connected");
   });
-  it("keeps the 100 highest-scored notes after live arrivals", async () => {
+  it("keeps the highest-scored source events after live arrivals", async () => {
     const h = setup();
     const sub = h.subscriptions[0]!;
     await act(async () => { await sub.oneose(); });
     const now = Math.floor(Date.now() / 1000);
     act(() => {
-      for (let i = 0; i < 101; i++) sub.onevent(note(`live-${i}`, now - 101 + i));
+      for (let i = 0; i <= MAX_FEED_SOURCE_EVENTS; i++) sub.onevent(note(`live-${i}`, now - 101 + i));
     });
-    expect(h.result.current.notes).toHaveLength(100);
+    expect(h.result.current.notes).toHaveLength(MAX_FEED_SOURCE_EVENTS);
     expect(h.result.current.notes.some(n => n.eventId === "live-0")).toBe(false);
-    expect(h.result.current.notes.some(n => n.eventId === "live-100")).toBe(true);
+    expect(h.result.current.notes.some(n => n.eventId === `live-${MAX_FEED_SOURCE_EVENTS}`)).toBe(true);
   });
   it.each([0, 2, 30])(
     "re-scores every candidate at the same time before pruning (%s second delivery delay)",
@@ -90,18 +90,18 @@ describe("useNostrNotes subscription lifecycle", () => {
       const sub = h.subscriptions[0]!;
       await act(async () => { await sub.oneose(); });
 
-      for (let index = 0; index < MAX_NOTES; index++) {
+      for (let index = 0; index < MAX_FEED_SOURCE_EVENTS; index++) {
         vi.setSystemTime(startedAt + index * 60_000);
         const createdAt = Math.floor(Date.now() / 1000) - deliveryDelay;
         act(() => { sub.onevent(note(`old-${index}`, createdAt)); });
       }
 
-      vi.setSystemTime(startedAt + (MAX_NOTES - 1) * 60_000 + 2 * 60 * 60_000);
+      vi.setSystemTime(startedAt + (MAX_FEED_SOURCE_EVENTS - 1) * 60_000 + 2 * 60 * 60_000);
       const newest = note("newest", Math.floor(Date.now() / 1000) - deliveryDelay);
       act(() => { sub.onevent(newest); });
 
       expect(h.cache.addEvents).toHaveBeenCalledWith([newest]);
-      expect(h.result.current.notes).toHaveLength(MAX_NOTES);
+      expect(h.result.current.notes).toHaveLength(MAX_FEED_SOURCE_EVENTS);
       expect(h.result.current.notes.some((candidate) => candidate.eventId === newest.id)).toBe(true);
       expect(h.result.current.notes.some((candidate) => candidate.eventId === "old-0")).toBe(false);
     },
@@ -113,11 +113,11 @@ describe("useNostrNotes subscription lifecycle", () => {
     const h = setup();
     const sub = h.subscriptions[0]!;
     await act(async () => { await sub.oneose(); });
-    for (let index = 0; index < MAX_NOTES; index++) {
+    for (let index = 0; index < MAX_FEED_SOURCE_EVENTS; index++) {
       vi.setSystemTime(startedAt + index * 60_000);
       act(() => { sub.onevent(note(`delayed-${index}`, Math.floor(Date.now() / 1000) - 30)); });
     }
-    vi.setSystemTime(startedAt + MAX_NOTES * 60_000);
+    vi.setSystemTime(startedAt + MAX_FEED_SOURCE_EVENTS * 60_000);
     act(() => { sub.onevent(note("immediate", Math.floor(Date.now() / 1000))); });
     expect(h.result.current.notes.some((candidate) => candidate.eventId === "immediate")).toBe(true);
   });

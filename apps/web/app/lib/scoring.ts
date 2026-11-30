@@ -1,4 +1,4 @@
-import { OWNER_SCORE_HALF_LIFE, SCORE_HALF_LIFE } from "./constants";
+import { MAX_FEED_SOURCE_EVENTS, OWNER_SCORE_HALF_LIFE, SCORE_HALF_LIFE } from "./constants";
 import type { Card, CardScoreSource } from "./types";
 
 /**
@@ -36,4 +36,11 @@ export function calculateCardScore(
 /** 全候補を同じ時計で採点し、同点時の順序を保って返す。 */
 export function scoreCards<T extends Card>(cards: readonly T[], ownerPubkey: string | null, now: number): T[] {
   return sortByScore(cards.map(card => ({ ...card, score: calculateCardScore(card, ownerPubkey, now) })));
+}
+
+/** 描画前のイベント保持量を抑える。実際の表示枠はカード組み立て後に適用する。 */
+export function retainFeedSources<T extends Card>(cards: T[], ownerPubkey: string | null, now: number): T[] {
+  return cards.length > MAX_FEED_SOURCE_EVENTS
+    ? scoreCards(cards, ownerPubkey, now).slice(0, MAX_FEED_SOURCE_EVENTS)
+    : cards;
 }

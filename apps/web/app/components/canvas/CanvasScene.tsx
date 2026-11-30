@@ -18,11 +18,11 @@ import { SceneSettingsDialog } from "./SceneSettingsDialog";
 import { getEffectPreference, serverEffectPreference, subscribeEffectPreference, setEffectPreference, type SceneEffectChoice } from "./effectPreference";
 
 export interface CanvasSceneItem { id: string; content: ReactNode; card?: Card }
-interface Props { items: CanvasSceneItem[]; heldIds?: ReadonlySet<string>; className?: string; diagnosticsEnabled?: boolean; showRendererStatus?: boolean; allowNative?: boolean; nativeUnavailableReason?: string; settingsContent?: ReactNode; settingsOpen?: boolean; onSettingsClose?: () => void; settingsTrigger?: RefObject<HTMLButtonElement | null> }
+interface Props { items: CanvasSceneItem[]; parkedItems?: readonly CanvasSceneItem[]; heldIds?: ReadonlySet<string>; className?: string; diagnosticsEnabled?: boolean; showRendererStatus?: boolean; allowNative?: boolean; nativeUnavailableReason?: string; settingsContent?: ReactNode; settingsOpen?: boolean; onSettingsClose?: () => void; settingsTrigger?: RefObject<HTMLButtonElement | null> }
 const EMPTY = new Set<string>();
 
 type FallbackStage = 'none' | 'manual' | 'init' | 'render' | 'watchdog' | 'context-loss' | 'capability';
-interface CardRootProps { item: CanvasSceneItem; register: (id: string, node: HTMLDivElement | null) => void }
+interface CardRootProps { item: CanvasSceneItem; visible: boolean; register: (id: string, node: HTMLDivElement | null) => void }
 const subscribeHydration = () => () => {};
 const clientSnapshot = () => true;
 const serverSnapshot = () => false;
@@ -34,14 +34,15 @@ function CardRoot(props: CardRootProps) {
 }
 
 /** Portalの行先を維持し、native失敗時にも入力中のReact stateを失わない。 */
-function MountedCardRoot({ item, register }: CardRootProps) {
+function MountedCardRoot({ item, visible, register }: CardRootProps) {
   const [node] = useState(() => document.createElement('div'));
   useLayoutEffect(() => {
     node.setAttribute('data-scene-card', item.id);
     node.setAttribute('style', 'position:absolute;left:0;top:0;transform-origin:0 0;box-sizing:content-box;pointer-events:none');
+    if (!visible) return;
     register(item.id, node);
     return () => register(item.id, null);
-  }, [item.id, node, register]);
+  }, [item.id, visible, node, register]);
   return createPortal(<>
     <div data-scene-face style={{ position: 'relative', transformOrigin: '50% 100%', pointerEvents: 'auto' }}>
       {item.content}
@@ -49,7 +50,7 @@ function MountedCardRoot({ item, register }: CardRootProps) {
   </>, node);
 }
 
-export function CanvasScene({ items, heldIds = EMPTY, className, diagnosticsEnabled = false, showRendererStatus = false, allowNative = true, nativeUnavailableReason = '互換表示を使用しています', settingsContent, settingsOpen: controlledSettingsOpen, onSettingsClose, settingsTrigger: externalSettingsTrigger }: Props) {
+export function CanvasScene({ items, parkedItems = [], heldIds = EMPTY, className, diagnosticsEnabled = false, showRendererStatus = false, allowNative = true, nativeUnavailableReason = '互換表示を使用しています', settingsContent, settingsOpen: controlledSettingsOpen, onSettingsClose, settingsTrigger: externalSettingsTrigger }: Props) {
   const effectChoice = useSyncExternalStore(subscribeEffectPreference, getEffectPreference, serverEffectPreference);
   const chosenEffect = useRef(effectChoice);
   const [localSettingsOpen, setSettingsOpen] = useState(false);
@@ -544,7 +545,9 @@ export function CanvasScene({ items, heldIds = EMPTY, className, diagnosticsEnab
           <div ref={fallback} className="absolute inset-0 z-0 isolate" />
         </div>
       </div>
-      {items.map(item => <CardRoot key={item.id} item={item} register={register} />)}
+      {[...items, ...parkedItems].map((item, index) => (
+        <CardRoot key={item.id} item={item} visible={index < items.length} register={register} />
+      ))}
     </div>
   </section>;
 }

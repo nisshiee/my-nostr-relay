@@ -5,6 +5,7 @@ import type { Event } from "nostr-tools/core";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import type { SimplePool } from "nostr-tools/pool";
 import { signEventWithActiveSigner } from "../../lib/nostrSigner";
+import { MAX_FEED_SOURCE_EVENTS } from "../../lib/constants";
 import { buildYo } from "../../lib/yo";
 import { useYo } from "../useYo";
 
@@ -51,7 +52,7 @@ describe("Yoの購読と送信", () => {
     const notForMe = finalizeEvent(buildYo(profile(other, now - 20), now), other);
     const future = finalizeEvent({ ...template, created_at: now + 601 }, other);
     const invalidUrl = finalizeEvent({ ...template, tags: template.tags.map(t => t[0] === "emoji" ? ["emoji", "yo", "http://example.test/x"] : t) }, other);
-    expect(f.subscribeMany).toHaveBeenCalledWith(relays, { kinds: [7], "#p": [pubkey], "#k": ["0"], limit: 30 }, expect.anything());
+    expect(f.subscribeMany).toHaveBeenCalledWith(relays, { kinds: [7], "#p": [pubkey], "#k": ["0"], limit: MAX_FEED_SOURCE_EVENTS }, expect.anything());
     act(() => { for (const event of [legacy, legacy, modified, normal, notForMe, future, invalidUrl]) f.callbacks[0](event); });
     expect(f.result.current.yoCards).toEqual([expect.objectContaining({ type: "yo", eventId: legacy.id, pubkey: otherPubkey, emojiUrl: template.tags.find(tag => tag[0] === "emoji")?.[2] })]);
     expect(f.fetchProfiles).toHaveBeenCalledTimes(1);
@@ -80,7 +81,7 @@ describe("Yoの購読と送信", () => {
     const f = fixture();
     const template = buildYo(profile(other, now), now - 5);
     const sent = finalizeEvent(template, me);
-    expect(f.subscribeMany).toHaveBeenCalledWith(relays, { kinds: [7], authors: [pubkey], "#k": ["0"], limit: 30 }, expect.anything());
+    expect(f.subscribeMany).toHaveBeenCalledWith(relays, { kinds: [7], authors: [pubkey], "#k": ["0"], limit: MAX_FEED_SOURCE_EVENTS }, expect.anything());
     act(() => {
       for (const event of [sent, sent, finalizeEvent({ ...template }, other),
         { ...sent, id: "0".repeat(64) },
@@ -126,19 +127,19 @@ describe("Yoの購読と送信", () => {
     expect(f.result.current.yoCards).toEqual([]);
   });
 
-  it("送信Yoの件数上限で受信Yoが消えない", () => {
+  it("送受信を同じ素材件数の上限とスコアで保持する", () => {
     const f = fixture();
-    const incoming = finalizeEvent(buildYo(profile(me, now), now - 100), other);
+    const incoming = finalizeEvent(buildYo(profile(me, now), now - MAX_FEED_SOURCE_EVENTS * 2), other);
     const target = profile(other, now);
     act(() => {
       f.callbacks[0](incoming);
-      for (let offset = 0; offset <= 30; offset++) {
+      for (let offset = 0; offset < MAX_FEED_SOURCE_EVENTS; offset++) {
         f.callbacks[1](finalizeEvent(buildYo(target, now - offset), me));
       }
     });
-    expect(f.result.current.yoCards).toHaveLength(31);
-    expect(f.result.current.yoCards.at(-1)?.eventId).toBe(incoming.id);
-    expect(f.result.current.yoCards.some(item => item.created_at === now - 30)).toBe(false);
+    expect(f.result.current.yoCards).toHaveLength(MAX_FEED_SOURCE_EVENTS);
+    expect(f.result.current.yoCards.some(card => card.eventId === incoming.id)).toBe(false);
+    expect(f.result.current.yoCards.some(card => card.created_at === now - 30)).toBe(true);
   });
 
   it("署名器が宛先を書き換えたら、正しく署名されていても送らない", async () => {

@@ -7,12 +7,13 @@ import { LiveCanvas } from "../LiveCanvas";
 import type { Card, NoteCard as Note, ThreadCard } from "../../lib/types";
 
 vi.mock("../canvas/CanvasScene", () => ({
-  CanvasScene: ({ items, heldIds, allowNative, settingsOpen, settingsContent, onSettingsClose }: {
+  CanvasScene: ({ items, parkedItems, heldIds, allowNative, settingsOpen, settingsContent, onSettingsClose }: {
     settingsOpen?: boolean; settingsContent?: ReactNode; onSettingsClose?: () => void;
     allowNative: boolean;
     items: { id: string; card: Card; content: ReactNode }[];
+    parkedItems?: { id: string }[];
     heldIds: ReadonlySet<string>;
-  }) => <div data-testid="scene" data-allow-native={String(allowNative)}>{settingsOpen && <div role="dialog">{settingsContent}<button onClick={onSettingsClose}>閉じる</button></div>}{items.map(item => (
+  }) => <div data-testid="scene" data-allow-native={String(allowNative)} data-parked={parkedItems?.map(item => item.id).join(",")}>{settingsOpen && <div role="dialog">{settingsContent}<button onClick={onSettingsClose}>閉じる</button></div>}{items.map(item => (
     <section key={item.id} data-slot={item.id} data-score={item.card.score} data-sources={item.card.scoreSources?.length} data-event-ids={item.card.type === "thread" ? item.card.notes.map(note => note.eventId).join(",") : ""} data-source-ids={item.card.scoreSources?.map(source => source.eventId).join(",")} data-count={item.card.type === "thread" ? item.card.notes.length : 1} data-held={heldIds.has(item.id)}>{item.content}</section>
   ))}</div>,
 }));
@@ -107,6 +108,69 @@ describe("LiveCanvas のカード統合", () => {
     fireEvent.click(screen.getByRole("button", { name: "送信先：Yoの相手のプロフィールを開く" }));
     expect(screen.getByTestId("profile-modal").textContent).toBe(recipient);
     expect(sendYo).not.toHaveBeenCalled();
+  });
+
+  it("通常ノート・スレッド・送受信Yoで上位100枚を共有し、古いカードは種類を問わず外す", () => {
+    const now = makeNote().created_at;
+    const recent = Array.from({ length: 97 }, (_, i) => makeNote(`recent-${i}`, `event-${i}`));
+    const oldNote = { ...makeNote("old-note", "old-note-event"), pubkey: "other", created_at: now - 7200 };
+    const oldReply = { ...makeNote("old-thread", "old-reply"), pubkey: "other", created_at: now - 3600 };
+    const newReply = makeNote("new-thread", "new-reply");
+    const threadFrom = (note: Note): ThreadCard => ({
+      type: "thread", slotId: note.slotId, pubkey: note.pubkey, created_at: note.created_at, score: 0,
+      notes: [note], scoreSources: [note], eventIds: new Set([note.eventId]),
+    });
+    const yoCards: NonNullable<ComponentProps<typeof LiveCanvas>["yoCards"]> = [
+      { type: "yo", direction: "incoming", slotId: "yo:old", eventId: "old-yo", pubkey: "other", created_at: now - 10800, score: 99 },
+      { type: "yo", direction: "incoming", slotId: "yo:new", eventId: "new-yo", pubkey: "other", created_at: now, score: 0 },
+      { type: "yo", direction: "outgoing", slotId: "yo:sent", eventId: "sent-yo", pubkey: "me", recipientPubkey: "other", created_at: now - 60, score: 0 },
+    ];
+    const props = { ...makeProps(), threadCards: [threadFrom(oldReply), threadFrom(newReply)], yoCards };
+    const { container, rerender } = render(<LiveCanvas {...props} notes={[...recent, oldNote, oldReply, newReply]} />);
+    const ids = () => [...container.querySelectorAll("[data-slot]")].map(n => n.getAttribute("data-slot"));
+    expect(ids()).toHaveLength(100);
+    expect(ids()).toEqual(expect.arrayContaining(["new-thread", "yo:new", "yo:sent"]));
+    for (const id of ["old-note", "old-thread", "yo:old"]) expect(ids()).not.toContain(id);
+    rerender(<LiveCanvas {...props} notes={[...recent.slice(1), oldNote, oldReply, newReply]} />);
+    expect(ids()).toHaveLength(100);
+    expect(ids()).toContain("old-thread");
+    expect(ids()).not.toContain("old-note");
+  });
+
+  it("新着がなくても再採点で100位が入れ替わり、種類ごとの表示枠を使わない", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-01T00:00:00Z"));
+    const now = makeNote().created_at;
+    const notes = Array.from({ length: 99 }, (_, i) => makeNote(`recent-${i}`, `event-${i}`));
+    notes.push({ ...makeNote("other", "other-note"), pubkey: "other", created_at: now - 600 });
+    const { container } = render(<LiveCanvas {...makeProps()} notes={notes} yoCards={[{
+      type: "yo", direction: "outgoing", slotId: "yo:sent", eventId: "sent-yo", pubkey: "me",
+      recipientPubkey: "other", created_at: now - 1800, score: 0,
+    }]} />);
+    expect(container.querySelector('[data-slot="other"]')).not.toBeNull();
+    expect(container.querySelector('[data-slot="yo:sent"]')).toBeNull();
+    act(() => { vi.advanceTimersByTime(10_000 * 61); });
+    expect(container.querySelectorAll("[data-slot]")).toHaveLength(100);
+    expect(container.querySelector('[data-slot="other"]')).toBeNull();
+    expect(container.querySelector('[data-slot="yo:sent"]')).not.toBeNull();
+  });
+
+  it("下書きも表示枠を使い、順位が下がると描画から外れるが入力状態は退避する", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-01T00:00:00Z"));
+    const props = makeProps();
+    const { container, rerender } = render(<LiveCanvas {...props} />);
+    fireEvent.click(screen.getByText("新規投稿"));
+    const draftSlot = container.querySelector("[data-slot]")!.getAttribute("data-slot");
+    act(() => { vi.advanceTimersByTime(10_000); });
+    const notes = Array.from({ length: 100 }, (_, i) => makeNote(`recent-${i}`, `event-${i}`));
+    rerender(<LiveCanvas {...props} notes={notes} />);
+    expect(container.querySelectorAll("[data-slot]")).toHaveLength(100);
+    expect(container.querySelector(`[data-slot="${draftSlot}"]`)).toBeNull();
+    expect(screen.getByTestId("scene").getAttribute("data-parked")).toBe(draftSlot);
+    rerender(<LiveCanvas {...props} notes={notes.slice(1)} />);
+    expect(container.querySelector(`[data-slot="${draftSlot}"]`)).not.toBeNull();
+    expect(screen.getByTestId("scene").getAttribute("data-parked")).toBe("");
   });
 
   it("自分のプロフィールを取得し、ヘッダーから同じ投稿一覧モーダルを開く", () => {
