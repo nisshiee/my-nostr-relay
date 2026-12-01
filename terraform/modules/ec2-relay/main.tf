@@ -9,7 +9,7 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "~> 5.0"
+      version = "~> 6.0"
     }
     random = {
       source  = "hashicorp/random"
@@ -225,7 +225,7 @@ resource "aws_instance" "relay" {
     http_put_response_hop_limit = 1
   }
 
-  user_data = base64encode(file("${path.module}/user_data.sh.tpl"))
+  user_data = file("${path.module}/user_data.sh.tpl")
 
   user_data_replace_on_change = true
 
