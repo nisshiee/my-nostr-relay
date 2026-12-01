@@ -88,10 +88,13 @@ cd apps/web && npm run dev
 
 ### Terraform
 
+Terraform CLI のバージョンはリポジトリ直下の `mise.toml` で固定する。
+リポジトリ直下で次のコマンドを実行する。
+
 ```bash
-cd terraform
-aws-vault exec nostr-relay -- terraform plan
-aws-vault exec nostr-relay -- terraform apply
+mise install terraform
+aws-vault exec nostr-relay -- mise exec -- terraform -chdir=terraform plan
+aws-vault exec nostr-relay -- mise exec -- terraform -chdir=terraform apply
 ```
 
 ## プロトコル参照
