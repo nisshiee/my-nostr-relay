@@ -106,10 +106,17 @@ async function main() {
       nostrConnectRelays: [relayUrl], appMetadata: { name: 'Local E2E', image: `${appUrl}/icon.svg`, url: appUrl }
     })};\n  prepareRemoteProvider(host);`);
   const csp = `default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' ${relayUrl} ws://127.0.0.1:${ports.app}; img-src 'self' data: blob:; font-src 'self' data:; frame-src 'none'; form-action 'self'; base-uri 'self'`;
-  // 既存headersがあれば上書きせず停止する。将来の設定変更は手順を再確認する。
-  if (/\bheaders\s*(?:\(|:)/.test(fs.readFileSync(path.join(webDir, 'next.config.ts'), 'utf8'))) throw new Error('next.config.ts already defines headers; review the isolation patch first');
-  editOnce('next.config.ts', /const nextConfig: NextConfig = \{/g,
-    `const nextConfig: NextConfig = {\n  async headers() { return [{ source: '/:path*', headers: [{ key: 'Content-Security-Policy', value: ${JSON.stringify(csp)} }] }]; },`);
+  // 一時コピーにだけテスト用CSPを追加する。アプリ固有の既存ヘッダーは残す。
+  editOnce('next.config.ts', /^export default nextConfig;$/gm,
+    `const originalHeaders = nextConfig.headers;
+nextConfig.headers = async () => {
+  const headers = await originalHeaders?.call(nextConfig) ?? [];
+  if (headers.some(rule => rule.headers.some(header => header.key.toLowerCase() === 'content-security-policy'))) {
+    throw new Error('Existing Content-Security-Policy; review the local E2E isolation patch');
+  }
+  return [...headers, { source: '/:path*', headers: [{ key: 'Content-Security-Policy', value: ${JSON.stringify(csp)} }] }];
+};
+export default nextConfig;`);
   fs.writeFileSync(path.join(webDir, 'public/e2e-cleanup.html'), `<!doctype html><meta charset="utf-8"><title>Local E2E cleanup</title><button id="cleanup">Clear local test credentials</button><p id="result">Only this test origin will be cleared.</p><script>document.getElementById('cleanup').onclick=async()=>{Object.keys(localStorage).filter(k=>k.startsWith('wnj:')||k.startsWith('nostr-relay:')).forEach(k=>localStorage.removeItem(k));await navigator.clipboard.writeText('');document.getElementById('result').textContent='Local test credentials and pairing clipboard cleared.';};</script>`);
 
   const installLog = fs.createWriteStream(path.join(runDir, 'install.log'), { mode: 0o600 });
