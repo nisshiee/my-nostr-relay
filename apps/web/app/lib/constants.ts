@@ -24,11 +24,11 @@ export const OWNER_SCORE_HALF_LIFE = 3600;
 /** スコア再計算の間隔（ms） */
 export const SCORE_UPDATE_INTERVAL = 10000;
 
-/** メモリ管理のため保持するノート上限 */
-export const MAX_NOTES = 100;
+/** 種類を問わず、キャンバスに表示するカードの上限 */
+export const MAX_VISIBLE_CARDS = 100;
 
-/** 初回ノート取得時のlimit */
-export const INITIAL_NOTES_LIMIT = 500;
+/** リレーの取得と購読中のメモリを抑えるための、素材イベントの上限。表示枠とは独立。 */
+export const MAX_FEED_SOURCE_EVENTS = 500;
 
 /** 未測定カードのデフォルト高さ推定値（px） */
 export const DEFAULT_CARD_HEIGHT = 120;

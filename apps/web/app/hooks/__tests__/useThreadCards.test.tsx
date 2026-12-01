@@ -7,6 +7,7 @@ import type { NoteCard } from "../../lib/types";
 import type { EventCache } from "../useEventCache";
 import { useNostrNotes } from "../useNostrNotes";
 import { useThreadCards } from "../useThreadCards";
+import { MAX_FEED_SOURCE_EVENTS } from "../../lib/constants";
 import { calculateCardScore } from "../../lib/scoring";
 
 const NOW = 1_800_000_000;
@@ -43,7 +44,7 @@ const tick = async () => { await act(async () => { await vi.advanceTimersByTimeA
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe("保持元を共有する単独・スレッドカード", () => {
-  it.each([2, 5, 68])("%i件スレッドも元投稿が100件枠から外れれば単独投稿とともに消える", async count => {
+  it.each([2, 5, 68])("%i件スレッドも元投稿が素材上限から外れれば単独投稿とともに消える", async count => {
     const h = setup([], true); await act(async () => { await h.sub.oneose(); });
     act(() => {
       h.sub.onevent(event("root", 7200));
@@ -51,23 +52,23 @@ describe("保持元を共有する単独・スレッドカード", () => {
       h.sub.onevent(event("old-single", 7200));
     }); await tick();
     expect(h.result.current.threadCards[0].notes).toHaveLength(count);
-    act(() => { for (let i = 0; i < 100; i++) h.sub.onevent(event(`fresh-${i}`)); }); await tick();
-    expect(h.result.current.feedNotes).toHaveLength(100);
+    act(() => { for (let i = 0; i < MAX_FEED_SOURCE_EVENTS; i++) h.sub.onevent(event(`fresh-${i}`)); }); await tick();
+    expect(h.result.current.feedNotes).toHaveLength(MAX_FEED_SOURCE_EVENTS);
     expect(h.result.current.filteredNotes.every(n => n.eventId.startsWith("fresh-"))).toBe(true);
     expect(h.result.current.threadCards).toEqual([]);
     await act(async () => { await vi.advanceTimersByTimeAsync(7_200_000); });
     expect(h.result.current.threadCards).toEqual([]);
   });
-  it("105組受信しても100投稿に対応する50組だけが残る", async () => {
+  it("105組が集約前の100投稿枠で欠けず、表示順位を決める段階まで候補に残る", async () => {
     const h = setup([], true); await act(async () => { await h.sub.oneose(); });
     for (let i = 0; i < 105; i++) {
       vi.setSystemTime((NOW + i * 2 + 1) * 1000);
       act(() => { h.sub.onevent(event(`root-${i}`, -i * 2)); h.sub.onevent(event(`reply-${i}`, -i * 2 - 1, [["e", `root-${i}`]])); });
       await tick();
     }
-    expect(h.result.current.feedNotes).toHaveLength(100);
-    expect(h.result.current.threadCards).toHaveLength(50);
-    expect(h.result.current.threadCards.reduce((sum, card) => sum + card.scoreSources.length, 0)).toBe(100);
+    expect(h.result.current.feedNotes).toHaveLength(210);
+    expect(h.result.current.threadCards).toHaveLength(105);
+    expect(h.result.current.threadCards.reduce((sum, card) => sum + card.scoreSources.length, 0)).toBe(210);
   });
   it("最新返信が剪定されたら文脈とslotを維持しつつ残った投稿だけで採点する", async () => {
     const root = note("root", 7200); const reply = note("reply", 10, "root");

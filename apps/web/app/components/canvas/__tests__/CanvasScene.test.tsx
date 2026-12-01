@@ -109,6 +109,21 @@ function InteractiveCard({ focus = false }: { focus?: boolean }) {
 }
 
 describe("CanvasScene DOM操作とAPI失敗時の回復", () => {
+  it("表示枠から外れた編集中カードは描画せず、戻ったとき同じ入力を保持する", () => {
+    const draft = { id: "draft", content: <InteractiveCard /> };
+    const other = { id: "other", content: <span>次のカード</span> };
+    const { rerender } = actualRender(<CanvasScene allowNative={false} items={[draft]} />);
+    flushFrame(0);
+    fireEvent.change(screen.getByLabelText("下書き"), { target: { value: "編集中の本文" } });
+    rerender(<CanvasScene allowNative={false} items={[other]} parkedItems={[draft]} />);
+    flushFrame(16);
+    expect(screen.queryByLabelText("下書き")).toBeNull();
+    expect(screen.getByText("次のカード")).toBeTruthy();
+    rerender(<CanvasScene allowNative={false} items={[draft]} />);
+    flushFrame(32);
+    expect((screen.getByLabelText("下書き") as HTMLInputElement).value).toBe("編集中の本文");
+  });
+
   it("受動診断は直近down/up/clickの実対象だけを記録する", () => {
     localStorage.setItem('nlc-v2-effect', 'off');
     render(<CanvasScene diagnosticsEnabled items={[{id:'a',content:<button aria-label="secret label">{React.createElement('img', {src:'https://example.com/secret?token=private',alt:'secret text'})}safe</button>},{id:'b',content:<span>private content</span>}]} />); flushFrame(0);

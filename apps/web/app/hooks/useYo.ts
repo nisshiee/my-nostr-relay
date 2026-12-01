@@ -4,10 +4,11 @@ import type { SimplePool } from "nostr-tools/pool";
 import { signEventWithActiveSigner } from "../lib/nostrSigner";
 import type { YoCard } from "../lib/types";
 import type { NostrEvent } from "../types/nostr";
-import { BOOTSTRAP_EOSE_TIMEOUT } from "../lib/constants";
+import { BOOTSTRAP_EOSE_TIMEOUT, MAX_FEED_SOURCE_EVENTS } from "../lib/constants";
+import { retainFeedSources } from "../lib/scoring";
 import { buildYo, getOutgoingYoRecipient, isExpectedSignedYo, isIncomingYo, isYoPubkey, newestYoProfile } from "../lib/yo";
 
-const MAX_CARDS = 30;
+const SESSION_TRACKING_LIMIT = MAX_FEED_SOURCE_EVENTS * 8;
 const EMPTY: YoCard[] = [];
 type Session = { pubkey: string; pool: SimplePool; relayUrls: string[]; pending: Map<string, Promise<void>>; profilesRequested: Set<string> };
 type Options = {
@@ -35,16 +36,17 @@ export function useYo({ pubkey, pool, relayUrls, fetchProfiles, publishEvent }: 
     const participant = recipientPubkey ?? event.pubkey;
     const requested = session.profilesRequested;
     if (!requested.has(participant)) {
-      if (requested.size >= MAX_CARDS * 8) requested.delete(requested.values().next().value!);
+      if (requested.size >= SESSION_TRACKING_LIMIT) requested.delete(requested.values().next().value!);
       requested.add(participant);
       fetchProfiles([participant]);
     }
     setTimeline(previous => {
       const cards = previous?.session === session ? previous.cards : EMPTY;
       if (cards.some(item => item.eventId === card.eventId)) return previous;
-      const sorted = [...cards, card].sort((a, b) => b.created_at - a.created_at || a.eventId.localeCompare(b.eventId));
-      const counts = { incoming: 0, outgoing: 0 };
-      return { session, cards: sorted.filter(item => ++counts[item.direction] <= MAX_CARDS) };
+      return {
+        session,
+        cards: retainFeedSources([...cards, card], session.pubkey, Math.floor(Date.now() / 1000)),
+      };
     });
   }, [fetchProfiles]);
 
@@ -54,12 +56,12 @@ export function useYo({ pubkey, pool, relayUrls, fetchProfiles, publishEvent }: 
     sessionRef.current = session;
     const seen = new Set<string>();
     function accept(event: Event, recipientPubkey?: string) {
-      if (seen.size >= MAX_CARDS * 8) seen.delete(seen.values().next().value!);
+      if (seen.size >= SESSION_TRACKING_LIMIT) seen.delete(seen.values().next().value!);
       seen.add(event.id);
       addCard(session, event, recipientPubkey);
     }
     const incoming = pool.subscribeMany(relayUrls, {
-      kinds: [7], "#p": [pubkey], "#k": ["0"], limit: MAX_CARDS,
+      kinds: [7], "#p": [pubkey], "#k": ["0"], limit: MAX_FEED_SOURCE_EVENTS,
     }, {
       onevent(event) {
         if (sessionRef.current !== session || seen.has(event.id) || !isIncomingYo(event, pubkey)) return;
@@ -67,7 +69,7 @@ export function useYo({ pubkey, pool, relayUrls, fetchProfiles, publishEvent }: 
       },
     });
     const outgoing = pool.subscribeMany(relayUrls, {
-      kinds: [7], authors: [pubkey], "#k": ["0"], limit: MAX_CARDS,
+      kinds: [7], authors: [pubkey], "#k": ["0"], limit: MAX_FEED_SOURCE_EVENTS,
     }, {
       onevent(event) {
         if (sessionRef.current !== session || seen.has(event.id)) return;

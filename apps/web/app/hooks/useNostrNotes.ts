@@ -4,10 +4,9 @@ import type { Event } from "nostr-tools/core";
 import type { Filter } from "nostr-tools/filter";
 import type { SubCloser } from "nostr-tools/abstract-pool";
 import {
-  MAX_NOTES,
-  INITIAL_NOTES_LIMIT,
+  MAX_FEED_SOURCE_EVENTS,
 } from "../lib/constants";
-import { scoreCards, sortByScore } from "../lib/scoring";
+import { retainFeedSources } from "../lib/scoring";
 import { createNoteCard, resolveSlotId } from "../lib/createNoteCard";
 import { subscribeTimeline } from "../lib/timelineSubscription";
 import type { NoteCard, NostrProfile } from "../lib/types";
@@ -41,10 +40,6 @@ export function useNostrNotes(
   const subscriptionGenerationRef = useRef(0);
   const initialNotificationRef = useRef<"waiting" | "empty" | "nonempty">("waiting");
   const newNotesMinCreatedAtRef = useRef<number | undefined>(undefined);
-
-  const pruneNotes = useCallback((candidates: NoteCard[], now: number) => (
-    scoreCards(candidates, pubkey, now).slice(0, MAX_NOTES)
-  ), [pubkey]);
 
   // コールバックをRefで保持（subscription内から最新の値を参照するため）
   const onInitialNotesReadyRef = useRef(onInitialNotesReady);
@@ -80,16 +75,9 @@ export function useNostrNotes(
         slotId: resolveSlotId(publishedSlotMapRef.current, event.id),
       });
 
-      const updated = [...prev, newNote];
-
-      // MAX_NOTES超過時はスコアが低いものを削除
-      if (updated.length > MAX_NOTES) {
-        return pruneNotes(updated, now);
-      }
-
-      return updated;
+      return retainFeedSources([...prev, newNote], pubkey, now);
     });
-  }, [pubkey, publishedSlotMapRef, pruneNotes]);
+  }, [pubkey, publishedSlotMapRef]);
 
   /**
    * 元ノートイベントをNoteCardに変換してstateに追加する（既存カードがあればrepostInfoを付与）
@@ -134,13 +122,9 @@ export function useNostrNotes(
         repostInfo: { reposterPubkey: repostEvent.pubkey, repostedAt: repostEvent.created_at },
       });
 
-      const updated = [...prev, newNote];
-      if (updated.length > MAX_NOTES) {
-        return pruneNotes(updated, now);
-      }
-      return updated;
+      return retainFeedSources([...prev, newNote], pubkey, now);
     });
-  }, [pubkey, publishedSlotMapRef, pruneNotes]);
+  }, [pubkey, publishedSlotMapRef]);
 
   // notesの最新値をrefで同期（タイマーコールバックからアクセスするため）
   useEffect(() => {
@@ -216,7 +200,7 @@ export function useNostrNotes(
     const notesSub: SubCloser = subscribeTimeline(
       pool,
       relayUrls,
-      { kinds: [1, 6], authors: followPubkeys, limit: INITIAL_NOTES_LIMIT } as Filter,
+      { kinds: [1, 6], authors: followPubkeys, limit: MAX_FEED_SOURCE_EVENTS } as Filter,
       {
         onevent(event: Event) {
           if (cancelled) return;
@@ -240,7 +224,7 @@ export function useNostrNotes(
           if (cancelled || !initialLoading) return;
           initialLoading = false;
           // バッファを一括で state に反映
-          let displayedNotes: NoteCard[] = [];
+          let retainedNotes: NoteCard[] = [];
           // 初期ロードで受信したkind:1イベントをキャッシュに追加
           const kind1Events = initialBuffer.filter((e) => e.kind === 1);
           if (kind1Events.length > 0) {
@@ -261,8 +245,8 @@ export function useNostrNotes(
                 slotId: resolveSlotId(publishedSlotMapRef.current, event.id),
               }));
             }
-            displayedNotes = sortByScore(batchNotes).slice(0, MAX_NOTES);
-            setNotes(displayedNotes);
+            retainedNotes = retainFeedSources(batchNotes, pubkey, now);
+            setNotes(retainedNotes);
           }
           console.log(`[useNostrNotes] 初期ロード完了: kind:1=${initialBuffer.length}件, kind:6(リポスト)=${initialRepostBuffer.length}件`);
 
@@ -279,14 +263,14 @@ export function useNostrNotes(
               }
             }
 
-            // 既にdisplayedNotesに含まれている元ノートIDを除外
-            const existingEventIds = new Set(displayedNotes.map((n) => n.eventId));
+            // 既にretainedNotesに含まれている元ノートIDを除外
+            const existingEventIds = new Set(retainedNotes.map((n) => n.eventId));
             const missingEventIds = [...repostMap.keys()].filter((id) => !existingEventIds.has(id));
 
             // 既存カードのrepostInfo更新
             const existingUpdates = [...repostMap.entries()].filter(([id]) => existingEventIds.has(id));
             if (existingUpdates.length > 0) {
-              const updatedNotes = displayedNotes.map((note) => {
+              const updatedNotes = retainedNotes.map((note) => {
                 const repostEvent = repostMap.get(note.eventId);
                 if (!repostEvent) return note;
                 return {
@@ -297,8 +281,8 @@ export function useNostrNotes(
                   },
                 };
               });
-              displayedNotes = updatedNotes;
-              setNotes(displayedNotes);
+              retainedNotes = updatedNotes;
+              setNotes(retainedNotes);
             }
 
             const fetchedAuthorPubkeys = new Set<string>();
@@ -333,7 +317,7 @@ export function useNostrNotes(
                 repostPubkeys.add(repostEvent.pubkey);
               }
             }
-            for (const note of displayedNotes) {
+            for (const note of retainedNotes) {
               if (note.repostInfo && !followSet.has(note.pubkey)) {
                 repostPubkeys.add(note.pubkey);
               }
@@ -349,7 +333,7 @@ export function useNostrNotes(
 
           if (!terminalClosed) setStatus("connected");
 
-          // state反映後に、実際に表示するノートをリアクションhookへ通知する。
+          // state反映後に、保持しているノートをリアクションhookへ通知する。
           setReadyGeneration(generation);
         },
         onterminalclose() {

@@ -1,10 +1,10 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { CanvasScene } from "./canvas/CanvasScene";
+import { CanvasScene, type CanvasSceneItem } from "./canvas/CanvasScene";
 import type { Card, CardScoreSource, NoteCard as NoteCardType, ThreadCard as ThreadCardType, NostrProfile, Reactions, YoCard as YoCardType } from "../lib/types";
 import {
-  SCORE_UPDATE_INTERVAL,
+  MAX_VISIBLE_CARDS, SCORE_UPDATE_INTERVAL,
 } from "../lib/constants";
 import { scoreCards } from "../lib/scoring";
 import { reconcileCardSources } from "../lib/cardSources";
@@ -184,7 +184,7 @@ function LiveCanvasSession({ diagnosticsEnabled = false, nativeEnabled = false, 
     // feedと期限内のローカル投稿を共通の保持元へ正規化する。
     const retainedSources = new Map<string, CardScoreSource>();
     for (const source of [
-      ...notes, ...publishedNotes,
+      ...notes, ...publishedNotes, ...yoCards,
       ...threadCards.flatMap(card => card.scoreSources),
       ...[...pendingNoteReplies.values()].map(pending => pending.replyNote),
       ...[...pendingThreadReplies.values()].flatMap(list => list.map(pending => pending.replyNote)),
@@ -235,8 +235,9 @@ function LiveCanvasSession({ diagnosticsEnabled = false, nativeEnabled = false, 
     const sourcedCards = reconcileCardSources<Card, CardScoreSource>([
       ...updatedNotes.map(card => ({ card, sourceIds: [card.eventId] })),
       ...mergedThreads.map(card => ({ card, sourceIds: card.eventIds })),
+      ...yoCards.map(card => ({ card, sourceIds: [card.eventId] })),
     ], retainedSources);
-    return scoreCards([...draftNotes, ...sourcedCards, ...yoCards], pubkey, nowEpoch);
+    return scoreCards([...draftNotes, ...sourcedCards], pubkey, nowEpoch);
   }, [notes, publishedNotes, draftNotes, threadCards, yoCards, pendingNoteReplies, pendingThreadReplies, nowEpoch, pubkey]);
 
   // サイズ測定と座標は描画シーンが所有する。既存カードの通知は使用しない。
@@ -256,7 +257,7 @@ function LiveCanvasSession({ diagnosticsEnabled = false, nativeEnabled = false, 
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
-  const items = scoredCards.map(note => ({
+  const toSceneItem = (note: Card): CanvasSceneItem => ({
     id: note.slotId,
     card: note,
     content: (
@@ -367,7 +368,12 @@ function LiveCanvasSession({ diagnosticsEnabled = false, nativeEnabled = false, 
         />
       )
     ),
-  }));
+  });
+  const items = scoredCards.slice(0, MAX_VISIBLE_CARDS).map(toSceneItem);
+  // 表示枠を超えた入力中のカードは描画しないが、再表示時に入力状態を失わない。
+  const parkedItems = scoredCards.slice(MAX_VISIBLE_CARDS)
+    .filter(card => card.type === "compose" || holdSet.has(card.slotId))
+    .map(toSceneItem);
 
   return (
     <div className="flex h-dvh min-h-0 flex-col bg-gray-50 dark:bg-gray-950">
@@ -391,7 +397,7 @@ function LiveCanvasSession({ diagnosticsEnabled = false, nativeEnabled = false, 
       >f で戻す</button>}
       <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden" aria-label="Live Canvas">
         {(items.length === 0 || isProcessing) && <div className="pointer-events-none absolute inset-0 z-10"><EmptyState status={status} hasNotes={items.length > 0} isProcessing={isProcessing} /></div>}
-        <CanvasScene showRendererStatus settingsOpen={settingsOpen} onSettingsClose={closeSettings} settingsTrigger={settingsTrigger} items={isProcessing ? [] : items} heldIds={holdSet} diagnosticsEnabled={diagnosticsEnabled} allowNative={nativeEnabled} nativeUnavailableReason={nativeUnavailableReason} settingsContent={settingsContent} />
+        <CanvasScene showRendererStatus settingsOpen={settingsOpen} onSettingsClose={closeSettings} settingsTrigger={settingsTrigger} items={isProcessing ? [] : items} parkedItems={isProcessing ? undefined : parkedItems} heldIds={holdSet} diagnosticsEnabled={diagnosticsEnabled} allowNative={nativeEnabled} nativeUnavailableReason={nativeUnavailableReason} settingsContent={settingsContent} />
         {status === "connected" && items.length === 0 && !isProcessing && (
           <p className="pointer-events-none absolute inset-x-0 top-0 py-16 text-center text-sm text-gray-500 dark:text-gray-400">
             表示するノートはまだありません。投稿ボタンから新しいノートを書けます。
