@@ -35,9 +35,15 @@ resource "aws_dynamodb_table" "events" {
 
   # GSI-PkKind: Replaceable event検索用 (pubkey#kind)
   global_secondary_index {
-    name            = "GSI-PkKind"
-    hash_key        = "pk_kind"
-    range_key       = "created_at"
+    name = "GSI-PkKind"
+    key_schema {
+      attribute_name = "pk_kind"
+      key_type       = "HASH"
+    }
+    key_schema {
+      attribute_name = "created_at"
+      key_type       = "RANGE"
+    }
     projection_type = "ALL"
     read_capacity   = 2
     write_capacity  = 2
@@ -45,9 +51,15 @@ resource "aws_dynamodb_table" "events" {
 
   # GSI-PkKindD: Addressable event検索用 (pubkey#kind#d_tag)
   global_secondary_index {
-    name            = "GSI-PkKindD"
-    hash_key        = "pk_kind_d"
-    range_key       = "created_at"
+    name = "GSI-PkKindD"
+    key_schema {
+      attribute_name = "pk_kind_d"
+      key_type       = "HASH"
+    }
+    key_schema {
+      attribute_name = "created_at"
+      key_type       = "RANGE"
+    }
     projection_type = "ALL"
     read_capacity   = 2
     write_capacity  = 2
