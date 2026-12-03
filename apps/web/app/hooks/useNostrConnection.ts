@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from "react";
-import { SimplePool } from "nostr-tools/pool";
+import type { SimplePool } from "nostr-tools/pool";
 import type { Event } from "nostr-tools/core";
 import type { Filter } from "nostr-tools/filter";
 import {
@@ -9,6 +9,7 @@ import {
   MAX_WAIT_FOR_CONNECTION,
 } from "../lib/constants";
 import type { NostrEvent } from "../types/nostr";
+import { AuthenticatedNostrPool, createRelayAuthPolicy } from "../lib/authenticatedNostrPool";
 import { signEventWithActiveSigner } from "../lib/nostrSigner";
 
 export type ConnectionStatus = "connecting" | "loading" | "connected" | "error";
@@ -126,13 +127,14 @@ export function useNostrConnection(pubkey: string | null): UseNostrConnectionRes
 
       try {
         // SimplePoolを作成（ブートストラップ取得とメインfeedで使い回す）
-        const newPool = new SimplePool({
+        const policy = createRelayAuthPolicy(BOOTSTRAP_RELAYS);
+        const newPool = new AuthenticatedNostrPool(policy, pubkey, {
           enableReconnect: true,
           enablePing: true,
         });
         newPool.maxWaitForConnection = MAX_WAIT_FOR_CONNECTION;
         // タイムラインは since を安全に制御するため、アプリ境界で再購読する。
-        const newTimelinePool = new SimplePool({
+        const newTimelinePool = new AuthenticatedNostrPool(policy, pubkey, {
           enableReconnect: false,
           enablePing: true,
         });
@@ -179,6 +181,7 @@ export function useNostrConnection(pubkey: string | null): UseNostrConnectionRes
           ? [...new Set([...BOOTSTRAP_RELAYS, ...resolvedRelayUrls])]
           : [...BOOTSTRAP_RELAYS];
 
+        policy.allow(resolvedRelayUrls);
         setRelayUrls(allRelays);
         setFollowPubkeys([...new Set(resolvedFollowPubkeys)]);
         // フォローが空でも投稿用リレーは必要。全体feedへ広げず空のまま接続を完了する。
