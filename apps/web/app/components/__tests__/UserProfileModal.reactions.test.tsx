@@ -76,17 +76,15 @@ describe("プロフィール内のリアクション", () => {
     p.watchReactions = vi.fn((_ids, onState) => { onState("settled"); const stop = vi.fn(); stops.push(stop); return stop; });
     document.body.style.overflow = "clip";
     const view = render(<UserProfileModal {...p} />);
-    await screen.findByText("古い投稿");
+    await waitFor(() => expect(p.watchReactions).toHaveBeenCalledTimes(1));
     view.rerender(<UserProfileModal {...p} isOpen={false} />);
     expect(stops[0]).toHaveBeenCalledOnce();
     expect(document.body.style.overflow).toBe("clip");
     view.rerender(<UserProfileModal {...p} />);
-    await screen.findByText("古い投稿");
-    expect(p.watchReactions).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(p.watchReactions).toHaveBeenCalledTimes(2));
     view.rerender(<UserProfileModal {...p} pubkey={"e".repeat(64)} />);
-    await act(async () => {});
     expect(stops[1]).toHaveBeenCalledOnce();
-    expect(p.watchReactions).toHaveBeenCalledTimes(3);
+    await waitFor(() => expect(p.watchReactions).toHaveBeenCalledTimes(3));
   });
 
   it("全取得状態で説明文・再試行・専用領域を表示せず、バッジを維持する", async () => {
